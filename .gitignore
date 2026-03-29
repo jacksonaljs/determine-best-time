@@ -1,0 +1,17 @@
+# Secret / credential files — never commit these
+.env
+secrets.env
+*.env
+service-account*.json
+*credentials*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# macOS
+.DS_Store

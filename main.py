@@ -557,6 +557,80 @@ def send_telegram_message(message: str):
         send_message_to_user(cid, message)
 
 
+# ── "Left" command — suppress messages without stopping data collection ────────
+# When a user sends "left" or "/left" to the bot, the scheduled runs continue
+# collecting and storing data (so the model keeps learning) but skip sending
+# that user any further messages for the rest of today.
+# The flag resets automatically at midnight IST because the Firestore key
+# includes today's date.
+
+def _today_ist() -> str:
+    return datetime.datetime.now(pytz.timezone('Asia/Kolkata')).date().isoformat()
+
+def mark_user_left(chat_id: str):
+    """Record that this user has left for the day — messages will be suppressed."""
+    db.collection('user_status').document(f"{chat_id}_{_today_ist()}").set({
+        'chat_id':  chat_id,
+        'date':     _today_ist(),
+        'left':     True,
+        'left_at':  datetime.datetime.now(pytz.timezone('Asia/Kolkata')),
+    })
+    logging.info(f"User {chat_id} marked as left for today.")
+
+def has_user_left_today(chat_id: str) -> bool:
+    """Return True if the user has already indicated they have left today."""
+    doc = db.collection('user_status').document(f"{chat_id}_{_today_ist()}").get()
+    return doc.exists and doc.to_dict().get('left', False)
+
+
+# ── Telegram webhook — handle incoming user messages ──────────────────────────
+# Telegram sends a POST request to your function URL for every message the bot
+# receives. The scheduled trigger (Cloud Scheduler) sends a GET request.
+# The function distinguishes between the two by checking request.method.
+
+def handle_telegram_message(request) -> tuple:
+    """
+    Handle an incoming message forwarded by Telegram's webhook.
+    Supported commands:
+      left / /left  → suppress further messages for this user today
+    Always returns HTTP 200 so Telegram does not retry delivery.
+    """
+    try:
+        data = request.get_json(silent=True)
+        if not data:
+            return 'OK', 200
+
+        message = data.get('message') or data.get('edited_message')
+        if not message:
+            return 'OK', 200
+
+        chat_id = str(message['chat']['id'])
+        text    = message.get('text', '').strip().lower()
+
+        if text in ('left', '/left'):
+            if not has_user_left_today(chat_id):
+                mark_user_left(chat_id)
+                send_message_to_user(
+                    chat_id,
+                    "Got it! I won't send you any more updates today. "
+                    "Data collection continues in the background so the model keeps learning. "
+                    "Safe travels! 🚗"
+                )
+            else:
+                send_message_to_user(chat_id, "Already noted — no more messages from me today. See you tomorrow!")
+        else:
+            send_message_to_user(
+                chat_id,
+                "Hi! Send 'left' when you've left for the office and I'll stop sending updates for today."
+            )
+
+        return 'OK', 200
+
+    except Exception as e:
+        logging.error(f"Error handling Telegram message: {e}")
+        return 'OK', 200   # Always 200 — never let Telegram retry indefinitely
+
+
 # ── Route config helpers ──────────────────────────────────────────────────────
 
 def resolve_user_route_config(user: dict) -> dict:
@@ -601,6 +675,10 @@ def get_all_route_segments() -> list:
 # ── Main entry point ──────────────────────────────────────────────────────────
 
 def collect_data(request):
+    # Telegram sends POST for incoming messages; Cloud Scheduler sends GET.
+    if request is not None and getattr(request, 'method', 'GET') == 'POST':
+        return handle_telegram_message(request)
+
     try:
         global CONFIG
         CONFIG = load_config()
@@ -765,7 +843,14 @@ def collect_data(request):
                     transit_time, weather_data, user_rain_pop
                 ) if best_drive_t is not None else ""
             )
-            send_message_to_user(user['chat_id'], msg + personal)
+
+            if has_user_left_today(user['chat_id']):
+                logging.info(
+                    f"Skipping message for {user.get('name', user['chat_id'])} "
+                    f"— user has already left today. Data collection continues."
+                )
+            else:
+                send_message_to_user(user['chat_id'], msg + personal)
 
         return "Data collected and analysed successfully", 200
 

@@ -1,3 +1,4 @@
+import os
 import requests
 import datetime
 import firebase_admin
@@ -108,13 +109,12 @@ def analyze_historical_data(origin, destination):
 
 
 def collect_data(request):
-    api_key = "AIzaSyBAfp86xV0c2zDP6FERRQfpqIh1clzaS5Y"
+    api_key = os.environ.get('GOOGLE_MAPS_API_KEY')
     origin = "12.91555071105783, 77.63655182106179"
     destination = "12.899796687422068, 77.64455418798626"
 
-    # Example Telegram bot token and chat ID
-    telegram_bot_token = "7494824874:AAEGhOWBaH5Kx72-dH607fTZTwmXxeGH8VY"
-    telegram_chat_id = "-953917368"
+    telegram_bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+    telegram_chat_id = os.environ.get('TELEGRAM_CHAT_IDS', '-953917368')
 
     ist_tz = pytz.timezone('Asia/Kolkata')
     now_ist = datetime.datetime.now(ist_tz)  # current IST time
